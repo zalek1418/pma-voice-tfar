@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Éditeur Visuel TFAR - Calibration Complète LP & CP</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, sans-serif; user-select: none; }
+        body { background: #181818; color: #eee; display: flex; height: 100vh; overflow: hidden; }
+
+        /* Left Sidebar Controls */
+        #sidebar {
+            width: 380px;
+            background: #222;
+            border-right: 1px solid #333;
+            padding: 15px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            overflow-y: auto;
+            z-index: 100;
+            box-shadow: 4px 0 15px rgba(0,0,0,0.5);
+        }
+
+        h2 { font-size: 15px; color: #007acc; font-weight: 600; margin-bottom: 2px; }
+        .help-tip { font-size: 11px; color: #aaa; background: #2a2a2a; padding: 8px; border-radius: 4px; border-left: 3px solid #007acc; line-height: 1.4; }
+
+        label { font-size: 12px; color: #bbb; display: block; margin-top: 4px; font-weight: 500; }
+        select, button {
+            width: 100%;
+            padding: 8px 10px;
+            background: #2d2d2d;
+            color: #fff;
+            border: 1px solid #444;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 12px;
+        }
+        button:hover { background: #383838; }
+
+        .btn-row { display: flex; gap: 6px; }
+        .btn-row button { flex: 1; font-size: 11px; }
+
+        button.action-btn { background: #0e639c; font-weight: bold; margin-top: 2px; }
+        button.action-btn:hover { background: #1177bb; }
+
+        button.export-btn { background: #28a745; font-weight: bold; font-size: 13px; padding: 10px; margin-top: 5px; }
+        button.export-btn:hover { background: #218838; }
+
+        .slider-group {
+            background: #292929;
+            padding: 8px 10px;
+            border-radius: 4px;
+            font-size: 11px;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .slider-row { display: flex; align-items: center; justify-content: space-between; }
+        .slider-row input { width: 55%; cursor: pointer; }
+        .slider-row span.val { font-family: monospace; width: 55px; text-align: right; color: #4ec9b0; }
+
+        textarea {
+            width: 100%;
+            height: 120px;
+            background: #141414;
+            color: #4ec9b0;
+            border: 1px solid #333;
+            border-radius: 4px;
+            font-family: monospace;
+            font-size: 10px;
+            padding: 8px;
+            resize: none;
+        }
+
+        /* Right Canvas Viewport */
+        #viewport {
+            flex: 1;
+            background: #0e0e0e;
+            position: relative;
+            overflow: hidden;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        #zoom-container {
+            position: absolute;
+            transform-origin: center center;
+            transition: transform 0.05s ease-out;
+            height: 130vh;
+            aspect-ratio: 1024 / 4096;
+            bottom: 0;
+        }
+
+        /* RT-1523G layout aspect ratio */
+        #zoom-container.rt1523 {
+            bottom: auto;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%) scale(1.0);
+            height: 70vh;
+            aspect-ratio: 1024 / 768;
+        }
+
+        .radio-wrapper {
+            position: relative;
+            width: 100%;
+            height: 100%;
+        }
+
+        #radio-bg {
+            width: 100%;
+            height: 100%;
+            display: block;
+            pointer-events: none;
+            object-fit: contain;
+        }
+
+        /* Editable Draggable & Resizable Boxes */
+        .box {
+            position: absolute;
+            border: 1.5px solid #ff3333;
+            background: rgba(255, 51, 51, 0.3);
+            color: #fff;
+            font-size: 10px;
+            font-weight: bold;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: move;
+            text-shadow: 0 0 3px #000;
+            box-shadow: inset 0 0 4px rgba(0,0,0,0.5);
+            border-radius: 3px;
+        }
+        .box:hover { border-color: #ffff00; background: rgba(255, 255, 0, 0.4); }
+        .box.active { border: 2px solid #00ff66 !important; background: rgba(0, 255, 102, 0.45) !important; color: #fff; z-index: 10; }
+        .box.lcd-box { border-color: #00e5ff; background: rgba(0, 229, 255, 0.4); color: #fff; }
+
+        /* Corner Resize Handle */
+        .resize-handle {
+            position: absolute;
+            right: -4px;
+            bottom: -4px;
+            width: 10px;
+            height: 10px;
+            background: #00ff66;
+            border: 1px solid #000;
+            border-radius: 2px;
+            cursor: se-resize;
+            z-index: 15;
+            display: none;
+        }
+        .box.active .resize-handle { display: block; }
+
+        /* Zoom Toolbar floating top-right */
+        #zoom-bar {
+            position: absolute;
+            top: 15px;
+            right: 15px;
+            background: rgba(30,30,30,0.85);
+            backdrop-filter: blur(5px);
+            padding: 8px 12px;
+            border-radius: 20px;
+            display: flex;
+            gap: 8px;
+            z-index: 50;
+            border: 1px solid #444;
+        }
+        #zoom-bar button { width: auto; padding: 4px 10px; font-size: 11px; border-radius: 12px; }
+    </style>
+</head>
+<body>
+
+    <div id="sidebar">
+        <h2>📻 Calibration TFAR (CP & LP)</h2>
+        <div class="help-tip">
+            <b>RT-1523G Longue Portée :</b><br>
+            • <b>3. Numpad (Ch 1-9)</b> : Sélection canal direct.<br>
+            • <b>4. FREQ</b> : Valider Fréquence.<br>
+            • <b>5. ERF OFST</b> : Canal Secondaire (ADD).<br>
+            • <b>6. TIME</b> : Vol+ | <b>7. BATT</b> : Vol-<br>
+            • <b>8. STO</b> : Stéréo | <b>9. LOAD</b> : Haut-Parleurs | <b>10. CLR</b> : Effacer
+        </div>
+        
+        <div>
+            <label>Choisir la Radio :</label>
+            <select id="radio-select">
+                <option value="152.png">AN/PRC-152 (Courte Portée)</option>
+                <option value="rt1523g.png">RT-1523G / AN/PRC-117F (Longue Portée)</option>
+            </select>
+        </div>
+
+        <div>
+            <label>Élément sélectionné :</label>
+            <select id="element-select">
+                <!-- Dynamic options per radio -->
+            </select>
+        </div>
+
+        <div class="btn-row">
+            <button class="action-btn" id="btn-copy-size">📏 Copier Taille sur Toutes Touches</button>
+            <button class="action-btn" id="btn-align-grid">📐 Auto-Aligner Grille Numpad</button>
+        </div>
+
+        <div class="slider-group">
+            <div class="slider-row">
+                <span>Position Y (Top %):</span>
+                <input type="range" id="slider-top" min="0" max="98" step="0.05">
+                <span class="val" id="val-top">0%</span>
+            </div>
+            <div class="slider-row">
+                <span>Position X (Left %):</span>
+                <input type="range" id="slider-left" min="0" max="90" step="0.05">
+                <span class="val" id="val-left">0%</span>
+            </div>
+            <div class="slider-row">
+                <span>Largeur (Width %):</span>
+                <input type="range" id="slider-width" min="0.5" max="60" step="0.05">
+                <span class="val" id="val-width">0%</span>
+            </div>
+            <div class="slider-row">
+                <span>Hauteur (Height %):</span>
+                <input type="range" id="slider-height" min="0.2" max="30" step="0.05">
+                <span class="val" id="val-height">0%</span>
+            </div>
+        </div>
+
+        <button class="export-btn" id="btn-export">📋 Exporter le CSS Final</button>
+
+        <label>Code CSS généré :</label>
+        <textarea id="css-output" readonly placeholder="Clique sur Exporter..."></textarea>
+    </div>
+
+    <div id="viewport">
+        <div id="zoom-bar">
+            <button id="z-body">🔍 Ajuster Vue</button>
+            <button id="z-reset">🔍 Vue 100%</button>
+        </div>
+
+        <div id="zoom-container">
+            <div class="radio-wrapper" id="wrapper">
+                <img id="radio-bg" src="images/152.png" alt="Radio">
+                <!-- Dynamic boxes injected by JS -->
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const config = {
+            '152.png': {
+                'lcd': { top: 76.82, left: 35.13, width: 28.75, height: 2.21, label: 'LCD' },
+                'btn-vol': { top: 59.34, left: 45.18, width: 11.87, height: 8.85, label: '1.VOL' },
+                'btn-key-clr': { top: 80.80, left: 55.56, width: 6.35, height: 0.98, label: '2.CLR' },
+                'btn-key-ent': { top: 82.10, left: 55.65, width: 6.35, height: 0.98, label: '3.ENT' },
+                'btn-ch-pre': { top: 83.50, left: 56.10, width: 5.45, height: 2.24, label: '4.+PRE-' },
+                'btn-speaker': { top: 84.74, left: 49.75, width: 5.86, height: 1.03, label: '5.SPK' },
+                'btn-alt-set': { top: 84.73, left: 43.30, width: 6.02, height: 0.99, label: '6.ADD' },
+                'btn-stereo': { top: 84.70, left: 37.27, width: 5.81, height: 1.01, label: '7.STR' },
+                'btn-key-1': { top: 80.78, left: 36.86, width: 6.35, height: 0.98, label: '1' },
+                'btn-key-2': { top: 80.80, left: 43.09, width: 6.35, height: 0.98, label: '2' },
+                'btn-key-3': { top: 80.79, left: 49.33, width: 6.35, height: 0.98, label: '3' },
+                'btn-key-4': { top: 82.13, left: 36.93, width: 6.35, height: 0.98, label: '4' },
+                'btn-key-5': { top: 82.09, left: 43.15, width: 6.35, height: 0.98, label: '5' },
+                'btn-key-6': { top: 82.11, left: 49.33, width: 6.35, height: 0.98, label: '6' },
+                'btn-key-7': { top: 83.48, left: 37.00, width: 6.35, height: 0.98, label: '7' },
+                'btn-key-8': { top: 83.48, left: 43.20, width: 6.35, height: 0.98, label: '8' },
+                'btn-key-9': { top: 83.48, left: 49.54, width: 6.35, height: 0.98, label: '9' },
+                'btn-key-0': { top: 84.70, left: 37.00, width: 6.35, height: 0.98, label: '0' }
+            },
+            'rt1523g.png': {
+                'lcd': { top: 32.5, left: 34.5, width: 19.5, height: 9.5, label: '1-2.LCD' },
+                'btn-key-1': { top: 46.5, left: 32.5, width: 6.8, height: 7.2, label: '3.CH1' },
+                'btn-key-2': { top: 46.5, left: 39.8, width: 6.8, height: 7.2, label: '3.CH2' },
+                'btn-key-3': { top: 46.5, left: 47.1, width: 6.8, height: 7.2, label: '3.CH3' },
+                'btn-key-4': { top: 54.2, left: 32.5, width: 6.8, height: 7.2, label: '3.CH4' },
+                'btn-key-5': { top: 54.2, left: 39.8, width: 6.8, height: 7.2, label: '3.CH5' },
+                'btn-key-6': { top: 54.2, left: 47.1, width: 6.8, height: 7.2, label: '3.CH6' },
+                'btn-key-7': { top: 61.8, left: 32.5, width: 6.8, height: 7.2, label: '3.CH7' },
+                'btn-key-8': { top: 61.8, left: 39.8, width: 6.8, height: 7.2, label: '3.CH8' },
+                'btn-key-9': { top: 61.8, left: 47.1, width: 6.8, height: 7.2, label: '3.CH9' },
+                'btn-key-ent': { top: 46.5, left: 54.5, width: 7.2, height: 7.2, label: '4.FREQ' },
+                'btn-alt-set': { top: 54.2, left: 54.5, width: 7.2, height: 7.2, label: '5.ADD' },
+                'btn-vol-up': { top: 61.8, left: 54.5, width: 7.2, height: 7.2, label: '6.TIME' },
+                'btn-vol-down': { top: 69.5, left: 54.5, width: 7.2, height: 7.2, label: '7.BATT' },
+                'btn-stereo': { top: 69.5, left: 47.1, width: 6.8, height: 7.2, label: '8.STO' },
+                'btn-speaker': { top: 69.5, left: 39.8, width: 6.8, height: 7.2, label: '9.LOAD' },
+                'btn-key-clr': { top: 69.5, left: 32.5, width: 6.8, height: 7.2, label: '10.CLR' }
+            }
+        };
+
+        let currentRadio = '152.png';
+        let selectedElemId = 'lcd';
+        let zoomScale = 2.2;
+
+        let isDraggingBox = false;
+        let isResizingBox = false;
+        let dragStartX = 0, dragStartY = 0;
+        let startTop = 0, startLeft = 0, startWidth = 0, startHeight = 0;
+
+        const radioSelect = document.getElementById('radio-select');
+        const elemSelect = document.getElementById('element-select');
+        const imgBg = document.getElementById('radio-bg');
+        const zoomContainer = document.getElementById('zoom-container');
+        const wrapper = document.getElementById('wrapper');
+
+        const sTop = document.getElementById('slider-top');
+        const sLeft = document.getElementById('slider-left');
+        const sWidth = document.getElementById('slider-width');
+        const sHeight = document.getElementById('slider-height');
+
+        function setZoom(scale) {
+            zoomScale = scale;
+            if (currentRadio === 'rt1523g.png') {
+                zoomContainer.style.transform = `translate(-50%, -50%) scale(${zoomScale})`;
+            } else {
+                zoomContainer.style.transform = `scale(${zoomScale})`;
+            }
+        }
+
+        document.getElementById('z-body').addEventListener('click', () => setZoom(currentRadio === 'rt1523g.png' ? 1.5 : 2.5));
+        document.getElementById('z-reset').addEventListener('click', () => setZoom(1.0));
+
+        // Mouse Wheel Zoom
+        document.getElementById('viewport').addEventListener('wheel', (e) => {
+            e.preventDefault();
+            zoomScale += e.deltaY < 0 ? 0.15 : -0.15;
+            zoomScale = Math.max(0.5, Math.min(5.0, zoomScale));
+            setZoom(zoomScale);
+        });
+
+        function populateSelectOptions() {
+            elemSelect.innerHTML = '';
+            const radioData = config[currentRadio] || {};
+            for (let id in radioData) {
+                const opt = document.createElement('option');
+                opt.value = id;
+                opt.innerText = `${id} (${radioData[id].label || id})`;
+                elemSelect.appendChild(opt);
+            }
+        }
+
+        function applyValuesToDom() {
+            wrapper.querySelectorAll('.box').forEach(b => b.remove());
+            const radioData = config[currentRadio] || {};
+            for (let id in radioData) {
+                const elem = document.createElement('div');
+                elem.className = 'box' + (id === 'lcd' ? ' lcd-box' : '');
+                elem.id = id;
+                elem.innerHTML = (radioData[id].label || id) + '<div class="resize-handle"></div>';
+                
+                elem.style.top = radioData[id].top + '%';
+                elem.style.left = radioData[id].left + '%';
+                elem.style.width = radioData[id].width + '%';
+                elem.style.height = radioData[id].height + '%';
+                
+                wrapper.appendChild(elem);
+                bindBoxEvents(elem);
+            }
+            updateSlidersFromData();
+        }
+
+        function updateSlidersFromData() {
+            const data = (config[currentRadio] && config[currentRadio][selectedElemId]) || { top:0, left:0, width:0, height:0 };
+            sTop.value = data.top;
+            sLeft.value = data.left;
+            sWidth.value = data.width;
+            sHeight.value = data.height;
+
+            document.getElementById('val-top').innerText = data.top.toFixed(2) + '%';
+            document.getElementById('val-left').innerText = data.left.toFixed(2) + '%';
+            document.getElementById('val-width').innerText = data.width.toFixed(2) + '%';
+            document.getElementById('val-height').innerText = data.height.toFixed(2) + '%';
+
+            document.querySelectorAll('.box').forEach(b => b.classList.remove('active'));
+            const activeElem = document.getElementById(selectedElemId);
+            if (activeElem) activeElem.classList.add('active');
+        }
+
+        radioSelect.addEventListener('change', (e) => {
+            currentRadio = e.target.value;
+            imgBg.src = 'images/' + currentRadio;
+            if (currentRadio === 'rt1523g.png') {
+                zoomContainer.classList.add('rt1523');
+                setZoom(1.0);
+            } else {
+                zoomContainer.classList.remove('rt1523');
+                setZoom(2.2);
+            }
+            populateSelectOptions();
+            selectedElemId = Object.keys(config[currentRadio])[0] || 'lcd';
+            applyValuesToDom();
+        });
+
+        elemSelect.addEventListener('change', (e) => {
+            selectedElemId = e.target.value;
+            updateSlidersFromData();
+        });
+
+        function onSliderChange() {
+            if (!config[currentRadio]) config[currentRadio] = {};
+            config[currentRadio][selectedElemId].top = parseFloat(sTop.value);
+            config[currentRadio][selectedElemId].left = parseFloat(sLeft.value);
+            config[currentRadio][selectedElemId].width = parseFloat(sWidth.value);
+            config[currentRadio][selectedElemId].height = parseFloat(sHeight.value);
+            applyValuesToDom();
+        }
+
+        [sTop, sLeft, sWidth, sHeight].forEach(s => s.addEventListener('input', onSliderChange));
+
+        // Copy active box width & height to all keypad buttons
+        document.getElementById('btn-copy-size').addEventListener('click', () => {
+            const src = config[currentRadio][selectedElemId];
+            if (!src) return;
+            for (let id in config[currentRadio]) {
+                if (id.startsWith('btn-key-')) {
+                    config[currentRadio][id].width = src.width;
+                    config[currentRadio][id].height = src.height;
+                }
+            }
+            applyValuesToDom();
+        });
+
+        function bindBoxEvents(box) {
+            box.addEventListener('mousedown', (e) => {
+                e.stopPropagation();
+                selectedElemId = box.id;
+                elemSelect.value = box.id;
+                
+                const curData = config[currentRadio][selectedElemId];
+                dragStartX = e.clientX;
+                dragStartY = e.clientY;
+                startTop = curData.top;
+                startLeft = curData.left;
+                startWidth = curData.width;
+                startHeight = curData.height;
+
+                if (e.target.classList.contains('resize-handle')) {
+                    isResizingBox = true;
+                } else {
+                    isDraggingBox = true;
+                }
+                updateSlidersFromData();
+            });
+        }
+
+        window.addEventListener('mousemove', (e) => {
+            if (!isDraggingBox && !isResizingBox) return;
+            const rect = wrapper.getBoundingClientRect();
+            const deltaX = (e.clientX - dragStartX) / rect.width * 100;
+            const deltaY = (e.clientY - dragStartY) / rect.height * 100;
+
+            if (isDraggingBox) {
+                config[currentRadio][selectedElemId].top = Math.max(0, Math.min(99, Math.round((startTop + deltaY) * 100) / 100));
+                config[currentRadio][selectedElemId].left = Math.max(0, Math.min(99, Math.round((startLeft + deltaX) * 100) / 100));
+            } else if (isResizingBox) {
+                config[currentRadio][selectedElemId].width = Math.max(0.2, Math.round((startWidth + deltaX) * 100) / 100);
+                config[currentRadio][selectedElemId].height = Math.max(0.2, Math.round((startHeight + deltaY) * 100) / 100);
+            }
+
+            applyValuesToDom();
+        });
+
+        window.addEventListener('mouseup', () => {
+            isDraggingBox = false;
+            isResizingBox = false;
+        });
+
+        // Arrow Keys Fine Tuning Nudge
+        window.addEventListener('keydown', (e) => {
+            if (!selectedElemId || !config[currentRadio][selectedElemId]) return;
+            const step = e.shiftKey ? 0.5 : 0.05;
+            let data = config[currentRadio][selectedElemId];
+            let handled = true;
+
+            if (e.key === 'ArrowUp') data.top = Math.round((data.top - step) * 100) / 100;
+            else if (e.key === 'ArrowDown') data.top = Math.round((data.top + step) * 100) / 100;
+            else if (e.key === 'ArrowLeft') data.left = Math.round((data.left - step) * 100) / 100;
+            else if (e.key === 'ArrowRight') data.left = Math.round((data.left + step) * 100) / 100;
+            else handled = false;
+
+            if (handled) {
+                e.preventDefault();
+                applyValuesToDom();
+            }
+        });
+
+        document.getElementById('btn-export').addEventListener('click', () => {
+            let out = `/* Calibration CSS généré pour ${currentRadio} */\n`;
+            const data = config[currentRadio];
+            for (let id in data) {
+                out += `.${id} { top: ${data[id].top}%; left: ${data[id].left}%; width: ${data[id].width}%; height: ${data[id].height}%; }\n`;
+            }
+            document.getElementById('css-output').value = out;
+            navigator.clipboard.writeText(out);
+            alert("CSS copié dans le presse-papier ! Tu n'as plus qu'à me le coller ici.");
+        });
+
+        populateSelectOptions();
+        applyValuesToDom();
+    </script>
+</body>
+</html>

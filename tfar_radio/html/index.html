@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TFAR Radio UI</title>
+    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="css/style.css">
+    <script src="js/howler.min.js"></script>
+</head>
+<body>
+    <div id="radio-container" class="hidden">
+        <div class="radio-wrapper">
+            <!-- Background Radio Image -->
+            <img id="radio-bg" src="images/152.png" alt="Radio TFAR">
+            
+            <!-- LCD Screen Display -->
+            <div class="lcd-screen">
+                <div class="lcd-header">
+                    <span id="lcd-status">PWR: ON</span>
+                    <span id="lcd-ics">ICS: OFF</span>
+                </div>
+                <div class="lcd-freq">
+                    <div class="freq-row"><small>PRI:</small> <span id="primary-freq-val">C1: 042.000</span></div>
+                    <div class="freq-row alt-freq"><small>ALT:</small> <span id="secondary-freq-val">105.000</span></div>
+                </div>
+                <div class="lcd-footer">
+                    <span id="lcd-vol">VOL: 50%</span>
+                    <span id="lcd-sec">STEREO: L/R</span>
+                </div>
+            </div>
+
+            <!-- Interactive Buttons -->
+            <div class="radio-controls">
+                <button class="btn btn-power" title="Power ON/OFF"></button>
+                <button class="btn btn-vol" title="Volume Knob (LMB: Vol-, RMB: Vol+)"></button>
+                <button class="btn btn-vol-up" title="Volume +"></button>
+                <button class="btn btn-vol-down" title="Volume -"></button>
+
+                <!-- TFAR Navigation & Special Actions -->
+                <button class="btn btn-ch-up" title="Channel Up"></button>
+                <button class="btn btn-ch-down" title="Channel Down"></button>
+                <button class="btn btn-ch-pre" title="Preset Channel Knob (+ PRE -)"></button>
+                <button class="btn btn-speaker" title="Speakers (SPK)"></button>
+                <button class="btn btn-alt-set" title="Set Secondary Frequency (ADD)"></button>
+                <button class="btn btn-stereo" title="Stereo Mode (STR: L/R / L / R)"></button>
+
+                <!-- Keypad Buttons -->
+                <button class="btn btn-key-1" data-key="1" title="1"></button>
+                <button class="btn btn-key-2" data-key="2" title="2"></button>
+                <button class="btn btn-key-3" data-key="3" title="3"></button>
+                <button class="btn btn-key-4" data-key="4" title="4"></button>
+                <button class="btn btn-key-5" data-key="5" title="5"></button>
+                <button class="btn btn-key-6" data-key="6" title="6"></button>
+                <button class="btn btn-key-7" data-key="7" title="7"></button>
+                <button class="btn btn-key-8" data-key="8" title="8"></button>
+                <button class="btn btn-key-9" data-key="9" title="9"></button>
+                <button class="btn btn-key-dot" data-key="." title="."></button>
+                <button class="btn btn-key-0" data-key="0" title="0"></button>
+
+                <!-- Keypad Actions -->
+                <button class="btn btn-key-ent" title="Enter (ENT)"></button>
+                <button class="btn btn-key-clr" title="Clear (CLR)"></button>
+                <button class="btn btn-close" title="Close Radio"></button>
+            </div>
+        </div>
+    </div>
+    <script src="js/app.js"></script>
+</body>
+</html>
