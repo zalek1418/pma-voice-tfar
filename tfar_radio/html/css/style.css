@@ -43,7 +43,7 @@ body {
     flex-direction: column;
     justify-content: space-between;
     overflow: hidden;
-    pointer-events: none;
+    pointer-events: auto;
 }
 
 .lcd-header,

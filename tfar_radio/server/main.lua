@@ -1,5 +1,8 @@
 local QBCore = exports['qb-core']:GetCoreObject()
 
+-- Charger le radio router pour la gestion des distances réelles
+require 'radio_router'
+
 local repeaters = {}
 local lastSaveTime = {}
 local repeaterCooldowns = {}
@@ -442,6 +445,11 @@ RegisterNetEvent('tfar_radio:server:saveItemMetadata', function(slot, radioType,
     item.info = sanitizedData
     Player.PlayerData.items[slot] = item
     Player.Functions.SetInventory(Player.PlayerData.items, true)
+    
+    -- Notifier le router que le joueur a changé de fréquence
+    local ped = GetPlayerPed(src)
+    local coords = GetEntityCoords(ped)
+    TriggerEvent('tfar_radio:router:updatePosition', coords)
 end)
 
 AddEventHandler('playerDropped', function()
@@ -450,6 +458,9 @@ AddEventHandler('playerDropped', function()
     lastSaveTime[src] = nil
     repeaterCooldowns[src] = nil
     pendingDeployments[src] = nil
+    
+    -- Le router gère déjà le nettoyage dans radio_router.lua
+    -- Cette section est conservée pour les autres nettoyages spécifiques à main.lua
 end)
 
 -- ============================================================
