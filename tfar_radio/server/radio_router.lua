@@ -1,6 +1,6 @@
 -- server/radio_router.lua
 -- TFAR Radio Router - Gestion des connexions radio basées sur la distance réelle
--- Ce module permet de couper réellement la communication quand les joueurs sont hors portée
+-- Architecture: TFAR = Cerveau / pma-voice = Transport audio uniquement
 
 local RadioRouter = {}
 
@@ -8,6 +8,10 @@ local RadioRouter = {}
 RadioRouter.playersInRadio = {} -- {source = {frequency = x, position = vec3, lastUpdate = timestamp}}
 RadioRouter.radioChannels = {}  -- {frequency = {players = {source1, source2, ...}}}
 RadioRouter.repeaterPositions = {} -- {{coords = vec3, range = number}}
+RadioRouter.channelAssignments = {} -- {channelId = frequency} -- Canaux pma-voice dynamiques
+
+-- Compteur pour générer des canaux uniques (au-delà de 10000 pour éviter les conflits)
+local nextDynamicChannel = 10001
 
 -- ============================================================
 -- Utility Functions
@@ -50,10 +54,41 @@ local function GetEffectiveRange(frequency, position)
 end
 
 -- ============================================================
--- Core Functions
+-- Core Functions - NOUVELLE ARCHITECTURE
+-- TFAR calcule les groupes et assigne des canaux pma-voice dynamiques
 -- ============================================================
 
---- Ajouter un joueur à un canal radio
+--- Générer un canal pma-voice dynamique unique pour un groupe de fréquence
+local function getOrCreateDynamicChannel(frequency)
+    -- Chercher un canal existant pour cette fréquence
+    for channelId, freq in pairs(RadioRouter.channelAssignments) do
+        if freq == frequency then
+            return channelId
+        end
+    end
+    
+    -- Créer un nouveau canal dynamique
+    local channelId = nextDynamicChannel
+    nextDynamicChannel = nextDynamicChannel + 1
+    
+    -- Reset si on dépasse la limite (éviter overflow)
+    if nextDynamicChannel > 65000 then
+        nextDynamicChannel = 10001
+        RadioRouter.channelAssignments = {} -- Cleanup
+    end
+    
+    RadioRouter.channelAssignments[channelId] = frequency
+    return channelId
+end
+
+--- Nettoyer un canal dynamique quand il n'est plus utilisé
+local function cleanupUnusedChannel(channelId)
+    if RadioRouter.channelAssignments[channelId] then
+        RadioRouter.channelAssignments[channelId] = nil
+    end
+end
+
+--- Ajouter un joueur à un canal radio et lui assigner un canal pma-voice
 function RadioRouter.addPlayerToRadio(source, frequency, position)
     if not source or not frequency or not position then return end
     
@@ -69,15 +104,19 @@ function RadioRouter.addPlayerToRadio(source, frequency, position)
         lastUpdate = GetGameTimer()
     }
     
-    -- Ajouter au canal
+    -- Ajouter au canal logique
     if not RadioRouter.radioChannels[frequency] then
         RadioRouter.radioChannels[frequency] = {players = {}}
     end
     
     table.insert(RadioRouter.radioChannels[frequency].players, source)
+    
+    -- NOUVEAU: Assigner un canal pma-voice dynamique et notifier le client
+    local channelId = getOrCreateDynamicChannel(frequency)
+    TriggerClientEvent('tfar_radio:router:setChannel', source, channelId)
 end
 
---- Retirer un joueur de la radio
+--- Retirer un joueur de la radio et mettre à jour son canal pma-voice
 function RadioRouter.removePlayerFromRadio(source)
     if not source or not RadioRouter.playersInRadio[source] then return end
     
@@ -94,13 +133,24 @@ function RadioRouter.removePlayerFromRadio(source)
             end
         end
         
-        -- Nettoyer le canal s'il est vide
+        -- Nettoyer le canal logique s'il est vide
         if #players == 0 then
             RadioRouter.radioChannels[freq] = nil
+            
+            -- NOUVEAU: Nettoyer le canal pma-voice dynamique associé
+            for channelId, assignedFreq in pairs(RadioRouter.channelAssignments) do
+                if assignedFreq == freq then
+                    cleanupUnusedChannel(channelId)
+                    break
+                end
+            end
         end
     end
     
     RadioRouter.playersInRadio[source] = nil
+    
+    -- NOUVEAU: Assigner le canal 0 (mute) au joueur qui quitte
+    TriggerClientEvent('tfar_radio:router:setChannel', source, 0)
 end
 
 --- Mettre à jour la position d'un joueur
@@ -305,4 +355,5 @@ exports('CanHearEachOther', function(emitter, listener)
     return RadioRouter.canHearEachOther(emitter, listener)
 end)
 
-print('[TFAR Radio Router] Loaded - Real distance-based radio routing active')
+print('[TFAR Radio Router] Loaded - Architecture: TFAR=Cerveau / pma-voice=Transport audio')
+print('[TFAR Radio Router] Real distance-based radio routing active with dynamic channel assignment')
