@@ -10,6 +10,7 @@ shared_scripts {
 }
 
 server_scripts {
+    'server/radio_router.lua',
     'server/main.lua',
     'server/debug.lua'
 }

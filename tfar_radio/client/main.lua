@@ -19,6 +19,14 @@ local submixLeft = nil
 local submixRight = nil
 local activeRadioTalkers = {}
 
+-- Radio Router state
+local radioRouterState = {
+    enabled = true, -- Toujours activé en production
+    connections = {}, -- {emitterServerId = canHear}
+    currentFrequency = nil,
+    assignedChannelId = 0 -- Canal pma-voice assigné par le serveur
+}
+
 local radioState = {
     ['radio_152'] = {
         activeChannel = 1,
@@ -38,8 +46,25 @@ local radioState = {
 -- Safe pma-voice helpers
 -- ============================================================
 local function SetRadioChannel(channel)
+    -- Dans la nouvelle architecture, le client ne doit JAMAIS appeler setRadioChannel avec une fréquence
+    -- Seul le serveur assigne les canaux dynamiques via tfar_radio:router:setChannel
+    -- Cette fonction est maintenant un wrapper de sécurité qui ignore les appels avec des fréquences
     pcall(function()
-        exports['pma-voice']:setRadioChannel(channel)
+        if type(channel) == 'number' and channel > 1000 then
+            -- C'est un canal dynamique assigné par le serveur (ex: 420001, 420002, etc.)
+            exports['pma-voice']:setRadioChannel(channel)
+            radioRouterState.assignedChannelId = channel
+        elseif channel == 0 then
+            -- Canal 0 = mute radio
+            exports['pma-voice']:setRadioChannel(0)
+            radioRouterState.assignedChannelId = 0
+        else
+            -- Fréquence brute (ex: 42.5) = IGNORER dans la nouvelle architecture
+            -- Le serveur doit d'abord assigner un canal dynamique
+            if Config.Debug then
+                print('[TFAR Router] Ignored direct frequency call:', channel, '- Waiting for server assignment')
+            end
+        end
     end)
 end
 
@@ -175,6 +200,12 @@ end
 local function SyncPrimaryChannel()
     if not isRadioPowered then
         SetRadioChannel(0)
+        
+        -- Quitter le router si on éteint la radio
+        if radioRouterState.enabled then
+            TriggerServerEvent('tfar_radio:router:leaveRadio')
+            radioRouterState.currentFrequency = nil
+        end
         return
     end
 
@@ -182,9 +213,26 @@ local function SyncPrimaryChannel()
     local authorized = IsFrequencyAuthorized(freq, playerJob)
 
     if authorized then
-        SetRadioChannel(freq)
+        -- NOTER: On n'appelle PLUS SetRadioChannel(freq) ici
+        -- Le serveur va assigner un canal dynamique via tfar_radio:router:setChannel
+        -- On notifie juste le router qu'on veut rejoindre cette fréquence
+        
+        -- Notifier le router qu'on rejoint ce canal (appel immédiat)
+        if radioRouterState.enabled then
+            TriggerServerEvent('tfar_radio:router:joinRadio', freq)
+            radioRouterState.currentFrequency = freq
+        else
+            -- Fallback pour mode dégradé (sans router)
+            SetRadioChannel(freq)
+        end
     else
         SetRadioChannel(0)
+        
+        -- Quitter le router si fréquence non autorisée
+        if radioRouterState.enabled then
+            TriggerServerEvent('tfar_radio:router:leaveRadio')
+            radioRouterState.currentFrequency = nil
+        end
     end
 end
 
@@ -316,6 +364,13 @@ RegisterNUICallback('togglePower', function(data, cb)
     if not isRadioPowered then
         SetRadioChannel(0)
         ClearActiveRadioTalkers()
+        
+        -- Notifier le router qu'on quitte la radio
+        if radioRouterState.enabled then
+            TriggerServerEvent('tfar_radio:router:leaveRadio')
+            radioRouterState.currentFrequency = nil
+        end
+        
         TriggerEvent('tfar_radio:client:playSound', 'power_off')
     else
         SyncPrimaryChannel()
@@ -391,7 +446,15 @@ RegisterNUICallback('setPrimaryFrequency', function(data, cb)
     SaveRadioStateToItem()
 
     if isRadioPowered then
-        SetRadioChannel(freq)
+        -- NOTER: On n'appelle PLUS SetRadioChannel(freq) directement
+        -- Le serveur assignera un canal dynamique via tfar_radio:router:setChannel
+        if radioRouterState.enabled then
+            TriggerServerEvent('tfar_radio:router:joinRadio', freq)
+            radioRouterState.currentFrequency = freq
+        else
+            -- Fallback pour mode dégradé (sans router)
+            SetRadioChannel(freq)
+        end
     end
 
     TriggerEvent('tfar_radio:client:playSound', 'button_click')
@@ -513,10 +576,60 @@ end)
 RegisterNetEvent('pma-voice:setTalkingOnRadio', function(targetServerId, talkingState)
     if talkingState then
         activeRadioTalkers[targetServerId] = true
-        ApplyStereoSubmixToPlayer(targetServerId)
+        
+        -- Vérifier si on peut entendre cet émetteur via le router
+        local canHear = radioRouterState.connections[targetServerId]
+        if canHear == false then
+            -- Ne pas appliquer le submix si hors portée
+            MumbleSetSubmixForServerId(targetServerId, -1)
+        else
+            ApplyStereoSubmixToPlayer(targetServerId)
+        end
     else
         activeRadioTalkers[targetServerId] = nil
         MumbleSetSubmixForServerId(targetServerId, -1)
+        
+        -- Nettoyer l'état du router
+        if radioRouterState.connections[targetServerId] then
+            radioRouterState.connections[targetServerId] = nil
+        end
+    end
+end)
+
+-- Event handler pour les mises à jour du radio router
+RegisterNetEvent('tfar_radio:router:updateConnection', function(emitterServerId, canHear)
+    radioRouterState.connections[emitterServerId] = canHear
+    
+    -- Si on est en train de parler avec cet émetteur, mettre à jour immédiatement
+    if activeRadioTalkers[emitterServerId] then
+        if canHear then
+            ApplyStereoSubmixToPlayer(emitterServerId)
+        else
+            MumbleSetSubmixForServerId(emitterServerId, -1)
+        end
+    end
+    
+    if Config.Debug then
+        print('[TFAR Router] Connection update:', emitterServerId, 'can hear:', canHear)
+    end
+end)
+
+-- NOUVEL EVENT: Le serveur assigne un canal pma-voice dynamique au client
+-- Architecture: TFAR (cerveau) → pma-voice (transport audio)
+RegisterNetEvent('tfar_radio:router:setChannel', function(channelId)
+    if not channelId or channelId < 0 then
+        if Config.Debug then
+            print('[TFAR Router] Invalid channel assignment:', channelId)
+        end
+        return
+    end
+    
+    -- Appliquer le canal assigné par le serveur
+    SetRadioChannel(channelId)
+    
+    if Config.Debug then
+        local freqInfo = radioRouterState.currentFrequency or 'unknown'
+        print('[TFAR Router] Channel assigned:', channelId, 'for frequency:', freqInfo)
     end
 end)
 
@@ -526,6 +639,11 @@ AddEventHandler('onResourceStop', function(resourceName)
     SetNuiFocus(false, false)
     ClearActiveRadioTalkers()
     SetRadioChannel(0)
+    
+    -- Notifier le serveur qu'on quitte la radio (nettoyage router)
+    if radioRouterState.enabled then
+        TriggerServerEvent('tfar_radio:router:leaveRadio')
+    end
 
     if submixLeft then
         DeleteAudioSubmix(submixLeft)
@@ -575,6 +693,11 @@ CreateThread(function()
         if isRadioPowered and GetCurrentPrimaryFreq() > 0 then
             local ped = PlayerPedId()
             local coords = GetEntityCoords(ped)
+
+            -- Mettre à jour la position pour le router toutes les 5 secondes
+            if radioRouterState.enabled and radioRouterState.currentFrequency then
+                TriggerServerEvent('tfar_radio:router:updatePosition', coords)
+            end
 
             -- Terrain raycast
             local skyCoords = coords + vector3(0.0, 0.0, 200.0)
@@ -651,6 +774,12 @@ CreateThread(function()
                     occlusion = 0.0
                 })
             end
+            
+            -- Quitter le router si radio éteinte
+            if radioRouterState.enabled and radioRouterState.currentFrequency then
+                TriggerServerEvent('tfar_radio:router:leaveRadio')
+                radioRouterState.currentFrequency = nil
+            end
         end
     end
 end)
@@ -670,7 +799,16 @@ RegisterCommand('+tfar_alt_ptt', function()
     if pttSecondaryHeld then return end
 
     pttSecondaryHeld = true
-    SetRadioChannel(secFreq)
+    
+    -- NOTER: On n'appelle PLUS SetRadioChannel(secFreq) directement
+    -- Le serveur assignera un canal dynamique pour la fréquence secondaire
+    if radioRouterState.enabled then
+        TriggerServerEvent('tfar_radio:router:joinRadio', secFreq)
+        radioRouterState.currentFrequency = secFreq
+    else
+        -- Fallback pour mode dégradé (sans router)
+        SetRadioChannel(secFreq)
+    end
 
     TriggerEvent('tfar_radio:client:playSound', 'mic_click_start')
 end, false)
@@ -680,10 +818,17 @@ RegisterCommand('-tfar_alt_ptt', function()
 
     pttSecondaryHeld = false
 
+    -- Revenir au canal primaire et notifier le router
     if isRadioPowered then
         SyncPrimaryChannel()
     else
         SetRadioChannel(0)
+        
+        -- Quitter le router si on éteint la radio
+        if radioRouterState.enabled then
+            TriggerServerEvent('tfar_radio:router:leaveRadio')
+            radioRouterState.currentFrequency = nil
+        end
     end
 
     TriggerEvent('tfar_radio:client:playSound', 'mic_click_end')
